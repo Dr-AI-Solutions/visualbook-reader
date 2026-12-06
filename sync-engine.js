@@ -334,7 +334,6 @@ function createDemoBookData() {
   const svgMarkup = buildDemoNephronSvg();
   const svgBlob = new Blob([svgMarkup], { type: 'image/svg+xml' });
   const blobUrl = URL.createObjectURL(svgBlob);
-  const dataUrl = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svgMarkup)}`;
 
   const syncData = {
     schema_version: '1.0',
@@ -418,6 +417,7 @@ function createDemoBookData() {
     </section>
   `;
 
+  let cachedDemoDataUrl = null;
   return {
     title: 'Fisiología Renal (Demo Visual-Sync)',
     mode: 'demo',
@@ -426,7 +426,13 @@ function createDemoBookData() {
       fig_001: {
         id: 'fig_001',
         blobUrl,
-        dataUrl,
+        blob: svgBlob,
+        async getDataUrl() {
+          if (!cachedDemoDataUrl) {
+            cachedDemoDataUrl = await blobToDataUrl(svgBlob);
+          }
+          return cachedDemoDataUrl;
+        },
         alt: syncData.figures.fig_001.alt,
         caption: syncData.figures.fig_001.caption
       }
@@ -820,7 +826,13 @@ class VisualBookController {
       lecternReasoning: document.getElementById('lecternReasoning'),
 
       dropOverlay: document.getElementById('dropOverlay'),
-      toast: document.getElementById('toast')
+      toast: document.getElementById('toast'),
+      lecternPane: document.querySelector('.lectern-pane'),
+      castFallbackDialog: document.getElementById('castFallbackDialog'),
+      castFallbackReason: document.getElementById('castFallbackReason'),
+      castFallbackWindowBtn: document.getElementById('castFallbackWindowBtn'),
+      castFallbackFullscreenBtn: document.getElementById('castFallbackFullscreenBtn'),
+      castFallbackCloseBtn: document.getElementById('castFallbackCloseBtn')
     };
 
     this.init();
@@ -865,7 +877,58 @@ class VisualBookController {
       this.showToast(this.isPinned ? 'Imagen fijada manualmente' : 'Sincronización con lectura reanudada');
     });
 
-    this.dom.presentBtn?.addEventListener('click', () => this.launchSecondScreen());
+    this.dom.presentBtn?.addEventListener('click', async () => {
+      const activeConn = window.presentationConnection || this.presentationConnection;
+      if (activeConn && (activeConn.state === 'connected' || activeConn.state === 'connecting')) {
+        activeConn.terminate();
+        window.presentationConnection = null;
+        this.presentationConnection = null;
+        this.updatePresentButtonState(false);
+        this.showToast('Proyección en segunda pantalla finalizada.');
+        return;
+      }
+
+      if (typeof PresentationRequest === 'undefined') {
+        this.showCastFallbackNotice(
+          'Este navegador o contexto no es compatible con la W3C Presentation API.'
+        );
+        return;
+      }
+
+      try {
+        const request = new PresentationRequest(['presenter.html']);
+        const connection = await request.start();
+        window.presentationConnection = connection;
+        this.bindPresentationConnection(connection);
+        await this.sendStateToPresentationConnection(connection);
+        this.showToast('Conectado a pantalla externa vía Presentation API.');
+      } catch (err) {
+        if (err?.name === 'AbortError') {
+          this.showToast('Selección de dispositivo Cast cancelada.');
+          return;
+        }
+        const detail = err?.message ? ` (${err.name}: ${err.message})` : ` (${err?.name || 'Error'})`;
+        this.showCastFallbackNotice(
+          `No hay dispositivos Cast o pantallas externas disponibles${detail}.`
+        );
+      }
+    });
+
+    this.dom.castFallbackWindowBtn?.addEventListener('click', () => {
+      this.hideCastFallbackNotice();
+      this.openBroadcastPresenterWindow();
+    });
+
+    this.dom.castFallbackFullscreenBtn?.addEventListener('click', () => {
+      this.hideCastFallbackNotice();
+      this.dom.lecternPane?.requestFullscreen?.().catch(() => {
+        this.showToast('No se pudo activar pantalla completa en este navegador.');
+      });
+    });
+
+    this.dom.castFallbackCloseBtn?.addEventListener('click', () => {
+      this.hideCastFallbackNotice();
+    });
 
     this.dom.fontDecreaseBtn?.addEventListener('click', () => this.applyFontSize(this.fontSize - 2));
     this.dom.fontIncreaseBtn?.addEventListener('click', () => this.applyFontSize(this.fontSize + 2));
@@ -1491,58 +1554,133 @@ class VisualBookController {
   }
 
   /* ==========================================================================
-   * Segunda Pantalla: Presentation API + BroadcastChannel Fallback
+   * Segunda Pantalla: Presentation API (Cast) + Aviso y Fallback BroadcastChannel
    * ======================================================================== */
 
-  async launchSecondScreen() {
-    // Si ya hay conexión Presentation API activa, terminarla o reenviar
-    if (this.presentationConnection && this.presentationConnection.state === 'connected') {
-      this.presentationConnection.terminate();
-      this.presentationConnection = null;
-      this.updatePresentButtonState(false);
-      this.showToast('Proyección en segunda pantalla finalizada.');
-      return;
+  showCastFallbackNotice(reasonText) {
+    if (this.dom.castFallbackReason) {
+      this.dom.castFallbackReason.textContent = reasonText;
     }
-
-    // Intentar Presentation API (Chromecast / pantallas externas)
-    if ('PresentationRequest' in window) {
-      try {
-        const request = new window.PresentationRequest(['./presenter.html']);
-        const connection = await request.start();
-        this.bindPresentationConnection(connection);
-        this.showToast('Conectado vía Presentation API.');
-        return;
-      } catch (err) {
-        // Si el usuario canceló explícitamente el selector de dispositivo, no abrir popup forzado
-        if (err.name === 'AbortError') {
-          this.showToast('Selección cancelada. Abriendo vista local en ventana auxiliar…');
-        } else {
-          console.info('Presentation API fallback -> BroadcastChannel:', err.message);
-        }
-      }
+    if (this.dom.castFallbackDialog) {
+      this.dom.castFallbackDialog.hidden = false;
+    } else {
+      this.showToast(reasonText);
     }
+  }
 
-    this.openBroadcastPresenterWindow();
+  hideCastFallbackNotice() {
+    if (this.dom.castFallbackDialog) {
+      this.dom.castFallbackDialog.hidden = true;
+    }
   }
 
   bindPresentationConnection(connection) {
     this.presentationConnection = connection;
+    window.presentationConnection = connection;
+
     const onConnected = () => {
       this.updatePresentButtonState(true);
-      this.broadcastState();
+      this.sendStateToPresentationConnection(connection);
     };
     if (connection.state === 'connected') {
       onConnected();
     }
     connection.addEventListener('connect', onConnected);
     connection.addEventListener('close', () => {
+      if (window.presentationConnection === connection) {
+        window.presentationConnection = null;
+      }
       this.presentationConnection = null;
       this.updatePresentButtonState(false);
+      this.showToast('Conexión Cast cerrada.');
     });
     connection.addEventListener('terminate', () => {
+      if (window.presentationConnection === connection) {
+        window.presentationConnection = null;
+      }
       this.presentationConnection = null;
       this.updatePresentButtonState(false);
     });
+  }
+
+  async ensureFigureDataUrl(figure) {
+    if (!figure) return null;
+    if (figure.dataUrl) return figure.dataUrl;
+
+    if (typeof figure.getDataUrl === 'function') {
+      try {
+        figure.dataUrl = await figure.getDataUrl();
+        return figure.dataUrl;
+      } catch (_) {
+        // Intentar fallback vía fetch(blobUrl)
+      }
+    }
+
+    if (figure.blob instanceof Blob) {
+      figure.dataUrl = await blobToDataUrl(figure.blob);
+      return figure.dataUrl;
+    }
+
+    if (figure.blobUrl) {
+      const resp = await fetch(figure.blobUrl);
+      const blob = await resp.blob();
+      figure.dataUrl = await blobToDataUrl(blob);
+      return figure.dataUrl;
+    }
+
+    return null;
+  }
+
+  async buildSyncPayload({ requireDataUrl = false } = {}) {
+    if (!this.book || !this.activeAnchor) return null;
+    const figure = this.book.figures?.[this.activeAnchor.figure_id];
+    if (!figure) return null;
+
+    let imageDataUrl = null;
+    try {
+      imageDataUrl = await this.ensureFigureDataUrl(figure);
+    } catch (err) {
+      console.warn('No se pudo convertir la imagen a Data URL:', err);
+    }
+
+    if (requireDataUrl && !imageDataUrl) {
+      return null;
+    }
+
+    return {
+      type: 'SYNC_STATE',
+      timestamp: Date.now(),
+      bookTitle: this.book.title,
+      chapterTitle: this.book.chapters[this.activeChapterIndex]?.title || '',
+      figureId: this.activeAnchor.figure_id,
+      imageDataUrl,
+      imageSrc: imageDataUrl || figure.blobUrl,
+      alt: figure.alt || '',
+      caption: figure.caption || '',
+      keyword: this.activeAnchor.keyword || null,
+      reasoning: this.activeAnchor.reasoning || '',
+      boundingBox: this.activeAnchor.bounding_box || [0, 0, 1000, 1000],
+      zoomLevel: this.activeAnchor.zoom_level ?? null,
+      manualZoom: this.manualZoom,
+      panX: this.panX,
+      panY: this.panY,
+      showBox: this.showBox,
+      isPinned: this.isPinned
+    };
+  }
+
+  async sendStateToPresentationConnection(connection) {
+    const conn = connection || window.presentationConnection || this.presentationConnection;
+    if (!conn || conn.state !== 'connected') return;
+
+    const payload = await this.buildSyncPayload({ requireDataUrl: true });
+    if (!payload) return;
+
+    try {
+      conn.send(JSON.stringify(payload));
+    } catch (err) {
+      console.warn('Error enviando estado por Presentation API:', err);
+    }
   }
 
   openBroadcastPresenterWindow() {
@@ -1568,52 +1706,22 @@ class VisualBookController {
     if (!this.dom.presentBtn) return;
     this.dom.presentBtn.classList.toggle('is-casting', active);
     if (this.dom.presentBtnLabel) {
-      this.dom.presentBtnLabel.textContent = active ? 'Proyectando' : 'Proyectar segunda pantalla';
+      this.dom.presentBtnLabel.textContent = active ? 'Proyectando' : 'Proyectar';
     }
   }
 
   async broadcastState() {
-    if (!this.book || !this.activeAnchor) return;
-    const figure = this.book.figures?.[this.activeAnchor.figure_id];
-    if (!figure) return;
-
-    let imageDataUrl = figure.dataUrl || null;
-    if (!imageDataUrl && typeof figure.getDataUrl === 'function') {
-      try {
-        imageDataUrl = await figure.getDataUrl();
-        figure.dataUrl = imageDataUrl;
-      } catch (_) {
-        imageDataUrl = null;
-      }
-    }
-
-    const payload = {
-      type: 'SYNC_STATE',
-      timestamp: Date.now(),
-      bookTitle: this.book.title,
-      chapterTitle: this.book.chapters[this.activeChapterIndex]?.title || '',
-      figureId: this.activeAnchor.figure_id,
-      imageSrc: imageDataUrl || figure.blobUrl,
-      alt: figure.alt || '',
-      caption: figure.caption || '',
-      keyword: this.activeAnchor.keyword || null,
-      reasoning: this.activeAnchor.reasoning || '',
-      boundingBox: this.activeAnchor.bounding_box || [0, 0, 1000, 1000],
-      zoomLevel: this.activeAnchor.zoom_level ?? null,
-      manualZoom: this.manualZoom,
-      panX: this.panX,
-      panY: this.panY,
-      showBox: this.showBox,
-      isPinned: this.isPinned
-    };
+    const payload = await this.buildSyncPayload({ requireDataUrl: false });
+    if (!payload) return;
 
     if (this.channel) {
       this.channel.postMessage(payload);
     }
 
-    if (this.presentationConnection && this.presentationConnection.state === 'connected') {
+    const conn = window.presentationConnection || this.presentationConnection;
+    if (conn && conn.state === 'connected' && payload.imageDataUrl) {
       try {
-        this.presentationConnection.send(JSON.stringify(payload));
+        conn.send(JSON.stringify(payload));
       } catch (err) {
         console.warn('Error enviando estado por Presentation API:', err);
       }

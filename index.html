@@ -53,13 +53,13 @@
           <span id="pinToggleLabel" class="btn-label-hide-sm">Fijar imagen</span>
         </button>
 
-        <button id="presentBtn" class="btn btn-present" type="button" title="Proyectar Atril Visual en segunda pantalla o ventana externa">
+        <button id="presentBtn" class="btn btn-present" type="button" title="Proyectar en Chromecast o pantalla externa (Presentation API)">
           <span class="cast-dot" aria-hidden="true"></span>
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M2 16.1A5 5 0 0 1 5.9 20M2 12.05A9 9 0 0 1 9.95 20M2 8V6a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-6"/>
             <line x1="2" y1="20" x2="2.01" y2="20"/>
           </svg>
-          <span id="presentBtnLabel" class="btn-label-hide-sm">Proyectar segunda pantalla</span>
+          <span id="presentBtnLabel" class="btn-label-hide-sm">Proyectar</span>
         </button>
       </div>
     </header>
@@ -170,6 +170,37 @@
       <div class="drop-card">
         <h2>Suelta tu archivo .epub aquí</h2>
         <p>Se descomprimirá localmente en tu navegador sin subir datos a ningún servidor.</p>
+      </div>
+    </div>
+
+    <!-- Aviso de Fallback cuando Presentation API no detecta dispositivos Cast -->
+    <div id="castFallbackDialog" class="cast-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="castFallbackTitle" hidden>
+      <div class="cast-modal">
+        <div class="cast-modal-header">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#f59e0b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="10"/>
+            <line x1="12" y1="8" x2="12" y2="12"/>
+            <line x1="12" y1="16" x2="12.01" y2="16"/>
+          </svg>
+          <h2 id="castFallbackTitle">No hay dispositivos Cast o pantallas externas disponibles</h2>
+        </div>
+        <p id="castFallbackReason" class="cast-modal-body">
+          La W3C Presentation API no encontró pantallas externas compatibles en este momento.
+        </p>
+        <p class="cast-modal-hint">
+          Puedes usar la sincronización local entre pestañas o monitores mediante <code>BroadcastChannel</code> abriendo <code>presenter.html</code> en otra ventana, o ampliar el Atril Visual a pantalla completa.
+        </p>
+        <div class="cast-modal-actions">
+          <button id="castFallbackWindowBtn" class="btn btn-primary" type="button">
+            Abrir presenter.html (BroadcastChannel)
+          </button>
+          <button id="castFallbackFullscreenBtn" class="btn" type="button">
+            Pantalla completa local
+          </button>
+          <button id="castFallbackCloseBtn" class="btn" type="button">
+            Cancelar
+          </button>
+        </div>
       </div>
     </div>
 

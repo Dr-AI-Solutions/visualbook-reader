@@ -88,8 +88,9 @@
       dom.empty.hidden = true;
       dom.mediaFrame.hidden = false;
 
-      if (dom.image.getAttribute('src') !== state.imageSrc) {
-        dom.image.src = state.imageSrc;
+      const resolvedSrc = state.imageDataUrl || state.imageSrc;
+      if (resolvedSrc && dom.image.getAttribute('src') !== resolvedSrc) {
+        dom.image.src = resolvedSrc;
         dom.image.alt = state.alt || state.caption || '';
       }
 
@@ -160,8 +161,10 @@
 
     // 2. Presentation API Receiver (Chromecast / Monitor externo)
     function attachReceiverConnection(connection) {
+      window.receiverPresentationConnection = connection;
       dom.statusPill.classList.add('is-connected');
-      dom.statusText.textContent = 'Conectado (Presentation API)';
+      dom.statusText.textContent = 'Conectado · Presentation API';
+
       connection.addEventListener('message', (event) => {
         try {
           const payload = typeof event.data === 'string' ? JSON.parse(event.data) : event.data;
@@ -170,17 +173,29 @@
           console.warn('Mensaje inválido desde Presentation API:', err);
         }
       });
+
+      connection.addEventListener('close', () => {
+        dom.statusPill.classList.remove('is-connected');
+        dom.statusText.textContent = 'Conexión Presentation cerrada';
+      });
+
+      connection.addEventListener('terminate', () => {
+        dom.statusPill.classList.remove('is-connected');
+        dom.statusText.textContent = 'Presentación finalizada';
+      });
     }
 
     if (navigator.presentation && navigator.presentation.receiver) {
-      navigator.presentation.receiver.connectionList.then((list) => {
-        list.connections.forEach(attachReceiverConnection);
-        list.addEventListener('connectionavailable', (event) => {
-          attachReceiverConnection(event.connection);
+      navigator.presentation.receiver.connectionList
+        .then((list) => {
+          list.connections.forEach(attachReceiverConnection);
+          list.addEventListener('connectionavailable', (event) => {
+            attachReceiverConnection(event.connection);
+          });
+        })
+        .catch((err) => {
+          console.warn('Error inicializando Presentation receiver:', err);
         });
-      }).catch((err) => {
-        console.warn('Error inicializando Presentation receiver:', err);
-      });
     }
   </script>
 </body>
