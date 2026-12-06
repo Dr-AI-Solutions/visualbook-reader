@@ -1,6 +1,6 @@
 /* VisualBook Reader - Service Worker (Offline App Shell + CDN Cache) */
 
-const CACHE_NAME = 'visualbook-reader-v2';
+const CACHE_NAME = 'visualbook-reader-v3';
 const APP_SHELL_ASSETS = [
   './',
   './index.html',

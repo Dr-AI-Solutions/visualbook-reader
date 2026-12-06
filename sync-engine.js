@@ -840,9 +840,28 @@ class VisualBookController {
 
   init() {
     this.registerServiceWorker();
+    this.setupPresentationAvailability();
     this.bindEvents();
     this.setupChannelListeners();
     this.applyFontSize(this.fontSize);
+  }
+
+  async setupPresentationAvailability() {
+    if (typeof PresentationRequest === 'undefined') {
+      console.log('[Presentation API] PresentationRequest no está disponible en este navegador.');
+      return;
+    }
+    try {
+      const presenterUrl = new URL('presenter.html', window.location.href).href;
+      const request = new PresentationRequest([presenterUrl]);
+      const availability = await request.getAvailability();
+      console.log('[Presentation API] availability.value:', availability.value, '| presenterUrl:', presenterUrl);
+      availability.addEventListener('change', () => {
+        console.log('[Presentation API] availability.value cambió:', availability.value);
+      });
+    } catch (err) {
+      console.log('[Presentation API] getAvailability() no disponible:', err?.name, err?.message);
+    }
   }
 
   registerServiceWorker() {
@@ -889,27 +908,34 @@ class VisualBookController {
       }
 
       if (typeof PresentationRequest === 'undefined') {
-        this.showCastFallbackNotice(
-          'Este navegador o contexto no es compatible con la W3C Presentation API.'
-        );
+        const msg = 'Este navegador o contexto no es compatible con la W3C Presentation API.';
+        this.showToast(msg, 5000);
+        this.showCastFallbackNotice(msg);
         return;
       }
 
       try {
-        const request = new PresentationRequest(['presenter.html']);
+        const presenterUrl = new URL('presenter.html', window.location.href).href;
+        const request = new PresentationRequest([presenterUrl]);
         const connection = await request.start();
         window.presentationConnection = connection;
         this.bindPresentationConnection(connection);
         await this.sendStateToPresentationConnection(connection);
         this.showToast('Conectado a pantalla externa vía Presentation API.');
       } catch (err) {
-        if (err?.name === 'AbortError') {
-          this.showToast('Selección de dispositivo Cast cancelada.');
+        const errName = err?.name || 'Error';
+        const errMsg = err?.message || 'Sin detalles adicionales';
+        const diagnostic = `${errName}: ${errMsg}`;
+        console.warn('[Presentation API] request.start() falló:', errName, errMsg);
+
+        if (errName === 'AbortError') {
+          this.showToast(`Selección Cast cancelada (${diagnostic})`, 4500);
           return;
         }
-        const detail = err?.message ? ` (${err.name}: ${err.message})` : ` (${err?.name || 'Error'})`;
+
+        this.showToast(`Error Cast (${diagnostic})`, 5500);
         this.showCastFallbackNotice(
-          `No hay dispositivos Cast o pantallas externas disponibles${detail}.`
+          `Error en Presentation API — ${diagnostic}`
         );
       }
     });
@@ -1728,7 +1754,7 @@ class VisualBookController {
     }
   }
 
-  showToast(message) {
+  showToast(message, durationMs = 2800) {
     const el = this.dom.toast;
     if (!el) return;
     el.textContent = message;
@@ -1736,7 +1762,7 @@ class VisualBookController {
     clearTimeout(this._toastTimer);
     this._toastTimer = setTimeout(() => {
       el.classList.remove('is-visible');
-    }, 2800);
+    }, durationMs);
   }
 }
 
