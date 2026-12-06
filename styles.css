@@ -211,6 +211,54 @@ body {
   animation: pulseDot 1.6s infinite ease-in-out;
 }
 
+.casting-indicator {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 4px 3px 10px;
+  border-radius: var(--radius-sm);
+  background: rgba(16, 185, 129, 0.12);
+  border: 1px solid rgba(16, 185, 129, 0.34);
+}
+
+.casting-indicator[hidden] {
+  display: none;
+}
+
+.casting-indicator-text {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 0.8rem;
+  font-weight: 500;
+  color: #a7f3d0;
+  white-space: nowrap;
+}
+
+.casting-indicator-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #10b981;
+  box-shadow: 0 0 8px rgba(16, 185, 129, 0.85);
+  animation: pulseDot 1.6s infinite ease-in-out;
+}
+
+.btn-stop-cast {
+  height: 28px;
+  padding: 0 10px;
+  font-size: 0.78rem;
+  background: rgba(239, 68, 68, 0.16);
+  border-color: rgba(248, 113, 113, 0.42);
+  color: #fecaca;
+}
+
+.btn-stop-cast:hover:not(:disabled) {
+  background: rgba(239, 68, 68, 0.28);
+  border-color: rgba(248, 113, 113, 0.65);
+  color: #ffffff;
+}
+
 @keyframes pulseDot {
   0%, 100% { opacity: 1; transform: scale(1); }
   50% { opacity: 0.45; transform: scale(0.75); }
@@ -903,6 +951,35 @@ body {
 }
 
 /* ==========================================================================
+   Modo Segunda Pantalla Activa (body.casting-active)
+   ========================================================================== */
+
+body.casting-active #presentBtn,
+body.casting-active #pairDeviceBtn {
+  display: none;
+}
+
+body.casting-active .split-canvas {
+  grid-template-columns: 1fr;
+  grid-template-rows: 1fr;
+}
+
+body.casting-active .lectern-pane {
+  display: none;
+}
+
+body.casting-active .reader-pane {
+  width: 100%;
+  border-right: none;
+  border-top: none;
+}
+
+body.casting-active .reader-content {
+  max-width: 800px;
+  margin: 0 auto;
+}
+
+/* ==========================================================================
    Presenter Second Screen (presenter.html)
    ========================================================================== */
 
@@ -1081,4 +1158,78 @@ body {
   flex-wrap: wrap;
   justify-content: flex-end;
   gap: 8px;
+}
+
+/* ==========================================================================
+   PeerJS Pairing Styles (index.html & presenter.html)
+   ========================================================================== */
+
+.peer-input {
+  width: 100%;
+  height: 44px;
+  padding: 0 14px;
+  margin-bottom: 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  background: rgba(15, 23, 42, 0.9);
+  color: #f8fafc;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 1.1rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  text-align: center;
+  outline: none;
+}
+
+.peer-input:focus {
+  border-color: #38bdf8;
+  box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.22);
+}
+
+.peer-error {
+  margin: -4px 0 12px;
+  font-size: 0.82rem;
+  color: #fca5a5;
+}
+
+.peer-code-card {
+  margin-top: 22px;
+  padding: 22px 26px;
+  border-radius: 16px;
+  background: rgba(15, 23, 42, 0.86);
+  border: 1px solid rgba(56, 189, 248, 0.32);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.45);
+}
+
+.peer-code-label {
+  font-size: 0.78rem;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: #94a3b8;
+  margin-bottom: 8px;
+}
+
+.peer-code-value {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: clamp(2.1rem, 5vw, 3.2rem);
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  color: #38bdf8;
+  text-shadow: 0 0 24px rgba(56, 189, 248, 0.35);
+  margin-bottom: 14px;
+  user-select: all;
+}
+
+.peer-code-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+}
+
+.peer-code-hint {
+  margin-top: 12px;
+  font-size: 0.78rem;
+  color: #64748b;
 }

@@ -778,12 +778,14 @@ class VisualBookController {
     this.observer = null;
     this.visibleRatios = new Map();
 
-    // Segunda pantalla
+    // Segunda pantalla (BroadcastChannel, Presentation API y PeerJS)
     this.channel = typeof BroadcastChannel !== 'undefined'
       ? new BroadcastChannel(SYNC_CHANNEL_NAME)
       : null;
     this.presentationConnection = null;
     this.popupWindow = null;
+    this.peer = null;
+    this.peerConnection = null;
 
     this.dom = {
       modeBadge: document.getElementById('modeBadge'),
@@ -798,6 +800,15 @@ class VisualBookController {
       pinLockPath: document.getElementById('pinLockPath'),
       presentBtn: document.getElementById('presentBtn'),
       presentBtnLabel: document.getElementById('presentBtnLabel'),
+      castingStatusBar: document.getElementById('castingStatusBar'),
+      stopPresentBtn: document.getElementById('stopPresentBtn'),
+      pairDeviceBtn: document.getElementById('pairDeviceBtn'),
+      peerConnectDialog: document.getElementById('peerConnectDialog'),
+      peerConnectForm: document.getElementById('peerConnectForm'),
+      peerCodeInput: document.getElementById('peerCodeInput'),
+      peerConnectError: document.getElementById('peerConnectError'),
+      peerConnectCancelBtn: document.getElementById('peerConnectCancelBtn'),
+      peerConnectSubmitBtn: document.getElementById('peerConnectSubmitBtn'),
 
       bookTitle: document.getElementById('bookTitle'),
       bookChapter: document.getElementById('bookChapter'),
@@ -844,6 +855,14 @@ class VisualBookController {
     this.bindEvents();
     this.setupChannelListeners();
     this.applyFontSize(this.fontSize);
+    this.checkAutoConnectParam();
+  }
+
+  checkAutoConnectParam() {
+    const code = new URLSearchParams(window.location.search).get('connect');
+    if (code && code.trim()) {
+      this.connectToPeerDevice(code.trim());
+    }
   }
 
   async setupPresentationAvailability() {
@@ -938,6 +957,24 @@ class VisualBookController {
           `Error en Presentation API — ${diagnostic}`
         );
       }
+    });
+
+    this.dom.stopPresentBtn?.addEventListener('click', () => {
+      this.stopSecondScreen();
+    });
+
+    this.dom.pairDeviceBtn?.addEventListener('click', () => {
+      this.openPeerConnectDialog();
+    });
+
+    this.dom.peerConnectCancelBtn?.addEventListener('click', () => {
+      this.closePeerConnectDialog();
+    });
+
+    this.dom.peerConnectForm?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const rawCode = this.dom.peerCodeInput?.value || '';
+      await this.connectToPeerDevice(rawCode);
     });
 
     this.dom.castFallbackWindowBtn?.addEventListener('click', () => {
@@ -1728,11 +1765,239 @@ class VisualBookController {
     this.showToast('Segunda pantalla abierta vía BroadcastChannel.');
   }
 
+  stopSecondScreen() {
+    const activeConn = window.presentationConnection || this.presentationConnection;
+    if (activeConn && (activeConn.state === 'connected' || activeConn.state === 'connecting')) {
+      try {
+        activeConn.terminate();
+      } catch (_) {
+        // Ignorar errores si ya estaba cerrándose
+      }
+    }
+    window.presentationConnection = null;
+    this.presentationConnection = null;
+
+    if (this.peerConnection) {
+      try {
+        if (this.peerConnection.open) {
+          this.peerConnection.send({ type: 'STOP_PRESENTATION' });
+        }
+        this.peerConnection.close();
+      } catch (_) {
+        // Ignorar errores al cerrar PeerConnection
+      }
+    }
+    this.peerConnection = null;
+    window.peerConnection = null;
+
+    if (this.channel) {
+      this.channel.postMessage({ type: 'STOP_PRESENTATION' });
+    }
+
+    if (this.popupWindow && !this.popupWindow.closed) {
+      try {
+        this.popupWindow.close();
+      } catch (_) {
+        // Ignorar si el navegador bloquea el cierre
+      }
+    }
+    this.popupWindow = null;
+
+    this.updatePresentButtonState(false);
+    this.showToast('Proyección detenida. Vista dividida restaurada.');
+  }
+
+  /* ==========================================================================
+   * Conexión directa entre dispositivos (PC <-> Tablet) vía PeerJS
+   * ======================================================================== */
+
+  normalizePeerCode(raw) {
+    const clean = String(raw || '').trim().toUpperCase();
+    if (/^\d{4}$/.test(clean)) return `VB-${clean}`;
+    return clean;
+  }
+
+  openPeerConnectDialog() {
+    if (!this.dom.peerConnectDialog) return;
+    if (this.dom.peerConnectError) {
+      this.dom.peerConnectError.hidden = true;
+      this.dom.peerConnectError.textContent = '';
+    }
+    this.dom.peerConnectDialog.hidden = false;
+    setTimeout(() => this.dom.peerCodeInput?.focus(), 40);
+  }
+
+  closePeerConnectDialog() {
+    if (this.dom.peerConnectDialog) {
+      this.dom.peerConnectDialog.hidden = true;
+    }
+  }
+
+  setPeerDialogError(message) {
+    if (this.dom.peerConnectError && !this.dom.peerConnectDialog?.hidden) {
+      this.dom.peerConnectError.textContent = message;
+      this.dom.peerConnectError.hidden = false;
+    } else {
+      this.showToast(message, 4500);
+    }
+  }
+
+  ensureLocalPeer() {
+    if (typeof window.Peer === 'undefined') {
+      throw new Error('La librería PeerJS no está cargada. Verifica tu conexión a internet.');
+    }
+    if (this.peer && !this.peer.destroyed && this.peer.open) {
+      return Promise.resolve(this.peer);
+    }
+
+    return new Promise((resolve, reject) => {
+      if (this.peer && !this.peer.destroyed) {
+        this.peer.once('open', () => resolve(this.peer));
+        this.peer.once('error', (err) => reject(err));
+        return;
+      }
+
+      const peer = new window.Peer();
+      this.peer = peer;
+
+      const onOpen = () => {
+        peer.off('error', onError);
+        resolve(peer);
+      };
+      const onError = (err) => {
+        peer.off('open', onOpen);
+        reject(err);
+      };
+
+      peer.once('open', onOpen);
+      peer.once('error', onError);
+    });
+  }
+
+  async connectToPeerDevice(rawCode) {
+    const targetId = this.normalizePeerCode(rawCode);
+    if (!targetId) {
+      this.setPeerDialogError('Ingresa el código de 4 dígitos mostrado en presenter.html.');
+      return;
+    }
+
+    if (this.dom.peerConnectSubmitBtn) {
+      this.dom.peerConnectSubmitBtn.disabled = true;
+      this.dom.peerConnectSubmitBtn.textContent = 'Conectando…';
+    }
+    if (this.dom.peerConnectError) {
+      this.dom.peerConnectError.hidden = true;
+    }
+
+    try {
+      const peer = await this.ensureLocalPeer();
+
+      if (this.peerConnection && this.peerConnection.open) {
+        this.peerConnection.close();
+      }
+
+      const conn = peer.connect(targetId, { reliable: true });
+      await new Promise((resolve, reject) => {
+        const timer = setTimeout(() => {
+          reject(new Error(`Tiempo de espera agotado intentando conectar con "${targetId}".`));
+        }, 12000);
+
+        const cleanup = () => {
+          clearTimeout(timer);
+          peer.off('error', onPeerError);
+        };
+
+        const onPeerError = (err) => {
+          cleanup();
+          reject(new Error(err?.type === 'peer-unavailable'
+            ? `No se encontró el dispositivo "${targetId}". Verifica que presenter.html esté abierto.`
+            : `Error PeerJS (${err?.type || err?.message || 'desconocido'})`));
+        };
+
+        peer.on('error', onPeerError);
+
+        conn.on('open', () => {
+          cleanup();
+          resolve();
+        });
+
+        conn.on('error', (err) => {
+          cleanup();
+          reject(err);
+        });
+      });
+
+      this.bindPeerConnection(conn);
+      this.closePeerConnectDialog();
+      this.updatePresentButtonState(true);
+      await this.sendStateToPeerConnection(conn);
+      this.showToast(`Conectado a segunda pantalla (${targetId}).`);
+    } catch (err) {
+      this.setPeerDialogError(err?.message || 'No se pudo establecer la conexión PeerJS.');
+    } finally {
+      if (this.dom.peerConnectSubmitBtn) {
+        this.dom.peerConnectSubmitBtn.disabled = false;
+        this.dom.peerConnectSubmitBtn.textContent = 'Conectar';
+      }
+    }
+  }
+
+  bindPeerConnection(conn) {
+    this.peerConnection = conn;
+    window.peerConnection = conn;
+
+    conn.on('data', (msg) => {
+      if (msg && typeof msg === 'object' && msg.type === 'PRESENTER_READY') {
+        this.sendStateToPeerConnection(conn);
+      }
+    });
+
+    conn.on('close', () => {
+      if (this.peerConnection === conn) {
+        this.peerConnection = null;
+        window.peerConnection = null;
+        if (!this.presentationConnection && (!this.popupWindow || this.popupWindow.closed)) {
+          this.updatePresentButtonState(false);
+          this.showToast('Dispositivo remoto desconectado.');
+        }
+      }
+    });
+
+    conn.on('error', (err) => {
+      console.warn('Error en conexión PeerJS:', err);
+    });
+  }
+
+  async sendStateToPeerConnection(conn) {
+    const targetConn = conn || this.peerConnection;
+    if (!targetConn || !targetConn.open) return;
+
+    const payload = await this.buildSyncPayload({ requireDataUrl: true });
+    if (!payload) return;
+
+    try {
+      targetConn.send(payload);
+    } catch (err) {
+      console.warn('Error enviando estado por PeerJS:', err);
+    }
+  }
+
   updatePresentButtonState(active) {
-    if (!this.dom.presentBtn) return;
-    this.dom.presentBtn.classList.toggle('is-casting', active);
+    document.body.classList.toggle('casting-active', active);
+
+    if (this.dom.castingStatusBar) {
+      this.dom.castingStatusBar.hidden = !active;
+    }
+    if (this.dom.presentBtn) {
+      this.dom.presentBtn.hidden = active;
+      this.dom.presentBtn.classList.toggle('is-casting', active);
+    }
     if (this.dom.presentBtnLabel) {
       this.dom.presentBtnLabel.textContent = active ? 'Proyectando' : 'Proyectar';
+    }
+
+    if (!active) {
+      requestAnimationFrame(() => this.recomputeFrameAndTransform());
     }
   }
 
@@ -1750,6 +2015,14 @@ class VisualBookController {
         conn.send(JSON.stringify(payload));
       } catch (err) {
         console.warn('Error enviando estado por Presentation API:', err);
+      }
+    }
+
+    if (this.peerConnection && this.peerConnection.open && payload.imageDataUrl) {
+      try {
+        this.peerConnection.send(payload);
+      } catch (err) {
+        console.warn('Error enviando estado por PeerJS:', err);
       }
     }
   }

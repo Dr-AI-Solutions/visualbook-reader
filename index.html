@@ -9,8 +9,9 @@
   <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
   <link rel="apple-touch-icon" href="./icons/icon-192.png" />
   <link rel="stylesheet" href="./styles.css" />
-  <!-- JSZip 3.10.1 via CDN para descompresión 100% client-side -->
+  <!-- JSZip 3.10.1 & PeerJS 1.5.4 via CDN para ejecución 100% client-side -->
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js" defer></script>
+  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js" defer></script>
   <script type="module" src="./sync-engine.js"></script>
 </head>
 <body>
@@ -61,6 +62,25 @@
           </svg>
           <span id="presentBtnLabel" class="btn-label-hide-sm">Proyectar</span>
         </button>
+
+        <button id="pairDeviceBtn" class="btn btn-pair" type="button" title="Conectar directamente a otro navegador (PC <-> Tablet) mediante código PeerJS">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="2" y="3" width="14" height="10" rx="2"/>
+            <line x1="6" y1="17" x2="12" y2="17"/>
+            <rect x="15" y="9" width="7" height="12" rx="1.5"/>
+          </svg>
+          <span class="btn-label-hide-sm">Conectar otro dispositivo (PC/Tablet)</span>
+        </button>
+
+        <div id="castingStatusBar" class="casting-indicator" hidden>
+          <span class="casting-indicator-text">
+            <span class="casting-indicator-dot" aria-hidden="true"></span>
+            <span>Conectado a segunda pantalla</span>
+          </span>
+          <button id="stopPresentBtn" class="btn btn-stop-cast" type="button">
+            Detener proyección
+          </button>
+        </div>
       </div>
     </header>
 
@@ -202,6 +222,38 @@
           </button>
         </div>
       </div>
+    </div>
+
+    <!-- Modal para conectar PC <-> Tablet con código PeerJS -->
+    <div id="peerConnectDialog" class="cast-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="peerConnectTitle" hidden>
+      <form id="peerConnectForm" class="cast-modal">
+        <div class="cast-modal-header">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#38bdf8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="2" y="3" width="14" height="10" rx="2"/>
+            <line x1="6" y1="17" x2="12" y2="17"/>
+            <rect x="15" y="9" width="7" height="12" rx="1.5"/>
+          </svg>
+          <h2 id="peerConnectTitle">Conectar otro dispositivo (PC / Tablet)</h2>
+        </div>
+        <p class="cast-modal-body">
+          Abre <code>presenter.html</code> en el otro navegador e ingresa el código de 4 dígitos mostrado en pantalla (ej. <code>VB-4821</code> o <code>4821</code>).
+        </p>
+        <input
+          id="peerCodeInput"
+          class="peer-input"
+          type="text"
+          placeholder="VB-4821"
+          autocomplete="off"
+          autocapitalize="characters"
+          spellcheck="false"
+          required
+        />
+        <p id="peerConnectError" class="peer-error" hidden></p>
+        <div class="cast-modal-actions">
+          <button id="peerConnectCancelBtn" class="btn" type="button">Cancelar</button>
+          <button id="peerConnectSubmitBtn" class="btn btn-primary" type="submit">Conectar</button>
+        </div>
+      </form>
     </div>
 
     <!-- Notificación Toast -->

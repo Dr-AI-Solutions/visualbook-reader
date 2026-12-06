@@ -7,6 +7,7 @@
   <title>VisualBook Presenter — Segunda Pantalla</title>
   <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
   <link rel="stylesheet" href="./styles.css" />
+  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js" defer></script>
 </head>
 <body class="presenter-body">
   <div class="presenter-hud-top">
@@ -27,9 +28,22 @@
       </svg>
       <h1>Atril Visual — Segunda Pantalla</h1>
       <p>
-        Abre <strong>VisualBook Reader</strong> en tu pantalla principal y carga un EPUB3 o el modo demostración.
-        Las ilustraciones y su zoom dinámico aparecerán aquí automáticamente.
+        Abre <strong>VisualBook Reader</strong> en tu PC o Tablet y conéctate mediante Presentation API,
+        <code>BroadcastChannel</code> o ingresando este código de emparejamiento directo:
       </p>
+
+      <div id="peerCodeCard" class="peer-code-card">
+        <div class="peer-code-label">Código de conexión directa (PeerJS)</div>
+        <div id="peerCodeDisplay" class="peer-code-value">VB-····</div>
+        <div class="peer-code-actions">
+          <button id="copyLinkBtn" class="btn btn-primary" type="button" disabled>
+            Copiar enlace directo
+          </button>
+        </div>
+        <div id="peerCodeHint" class="peer-code-hint">
+          Registrando dispositivo en PeerJS…
+        </div>
+      </div>
     </div>
 
     <div id="presenterMediaFrame" class="lectern-media-frame" hidden>
@@ -72,7 +86,10 @@
       bookMeta: document.getElementById('presenterBookMeta'),
       caption: document.getElementById('presenterCaption'),
       reasoning: document.getElementById('presenterReasoning'),
-      pinBadge: document.getElementById('presenterPinBadge')
+      pinBadge: document.getElementById('presenterPinBadge'),
+      peerCodeDisplay: document.getElementById('peerCodeDisplay'),
+      copyLinkBtn: document.getElementById('copyLinkBtn'),
+      peerCodeHint: document.getElementById('peerCodeHint')
     };
 
     let currentState = null;
@@ -152,7 +169,15 @@
     // 1. BroadcastChannel fallback / multi-ventana local
     if (typeof BroadcastChannel !== 'undefined') {
       const channel = new BroadcastChannel(SYNC_CHANNEL_NAME);
-      channel.onmessage = (event) => renderState(event.data);
+      channel.onmessage = (event) => {
+        if (event.data?.type === 'STOP_PRESENTATION') {
+          dom.statusPill.classList.remove('is-connected');
+          dom.statusText.textContent = 'Proyección detenida';
+          window.close();
+          return;
+        }
+        renderState(event.data);
+      };
       channel.postMessage({ type: 'PRESENTER_READY' });
       window.addEventListener('beforeunload', () => {
         channel.postMessage({ type: 'PRESENTER_CLOSED' });
@@ -197,6 +222,137 @@
           console.warn('Error inicializando Presentation receiver:', err);
         });
     }
+
+    // 3. PeerJS Receiver (Conexión directa PC <-> Tablet sin servidor propio)
+    let activePeer = null;
+    let activePeerConn = null;
+    let currentPeerId = null;
+
+    function generateShortPeerId() {
+      const num = 1000 + Math.floor(Math.random() * 9000);
+      return `VB-${num}`;
+    }
+
+    function normalizeRequestedId(raw) {
+      if (!raw) return null;
+      const clean = raw.trim().toUpperCase();
+      if (/^\d{4}$/.test(clean)) return `VB-${clean}`;
+      if (/^[A-Z0-9_-]{3,24}$/.test(clean)) return clean;
+      return null;
+    }
+
+    function resetToWaitingState(statusLabel) {
+      dom.statusPill.classList.remove('is-connected');
+      dom.statusText.textContent = statusLabel || 'Esperando señal de VisualBook Reader…';
+      dom.mediaFrame.hidden = true;
+      dom.empty.hidden = false;
+      dom.caption.textContent = 'En espera de contenido sincronizado';
+      dom.reasoning.textContent = '';
+      dom.pinBadge.hidden = true;
+    }
+
+    function initPeerReceiver(requestedId, retriesLeft = 5) {
+      if (typeof window.Peer === 'undefined') {
+        if (dom.peerCodeHint) {
+          dom.peerCodeHint.textContent = 'PeerJS no disponible (sin conexión o bloqueado).';
+        }
+        return;
+      }
+
+      const peerId = requestedId || generateShortPeerId();
+      currentPeerId = peerId;
+      dom.peerCodeDisplay.textContent = peerId;
+      dom.copyLinkBtn.disabled = true;
+      dom.peerCodeHint.textContent = 'Registrando código en la red PeerJS…';
+
+      if (activePeer && !activePeer.destroyed) {
+        activePeer.destroy();
+      }
+
+      const peer = new window.Peer(peerId);
+      activePeer = peer;
+
+      peer.on('open', (id) => {
+        currentPeerId = id;
+        dom.peerCodeDisplay.textContent = id;
+        dom.copyLinkBtn.disabled = false;
+        dom.peerCodeHint.textContent = `Listo. Ingresa "${id}" en tu tablet o PC lector.`;
+      });
+
+      peer.on('connection', (conn) => {
+        if (activePeerConn && activePeerConn !== conn && activePeerConn.open) {
+          activePeerConn.close();
+        }
+        activePeerConn = conn;
+
+        conn.on('open', () => {
+          dom.statusPill.classList.add('is-connected');
+          dom.statusText.textContent = `Conectado · PeerJS (${currentPeerId})`;
+          conn.send({ type: 'PRESENTER_READY' });
+        });
+
+        conn.on('data', (raw) => {
+          let payload = raw;
+          if (typeof raw === 'string') {
+            try {
+              payload = JSON.parse(raw);
+            } catch (_) {
+              return;
+            }
+          }
+          if (!payload || typeof payload !== 'object') return;
+          if (payload.type === 'STOP_PRESENTATION') {
+            conn.close();
+            resetToWaitingState('Proyección detenida por el lector');
+            return;
+          }
+          renderState(payload);
+        });
+
+        conn.on('close', () => {
+          if (activePeerConn === conn) {
+            activePeerConn = null;
+            resetToWaitingState('Desconectado · Esperando nueva conexión…');
+          }
+        });
+
+        conn.on('error', (err) => {
+          console.warn('Error en conexión PeerJS:', err);
+        });
+      });
+
+      peer.on('error', (err) => {
+        if (err.type === 'unavailable-id' && retriesLeft > 0) {
+          initPeerReceiver(generateShortPeerId(), retriesLeft - 1);
+          return;
+        }
+        console.warn('Error PeerJS receptor:', err);
+        dom.peerCodeHint.textContent = `Error PeerJS (${err.type || err.message})`;
+      });
+    }
+
+    dom.copyLinkBtn?.addEventListener('click', async () => {
+      if (!currentPeerId) return;
+      const directUrl = new URL(`presenter.html?id=${encodeURIComponent(currentPeerId)}`, window.location.href).href;
+      try {
+        await navigator.clipboard.writeText(directUrl);
+      } catch (_) {
+        const tmp = document.createElement('textarea');
+        tmp.value = directUrl;
+        document.body.appendChild(tmp);
+        tmp.select();
+        document.execCommand('copy');
+        tmp.remove();
+      }
+      const prev = dom.copyLinkBtn.textContent;
+      dom.copyLinkBtn.textContent = '¡Enlace copiado!';
+      setTimeout(() => {
+        dom.copyLinkBtn.textContent = prev;
+      }, 2200);
+    });
+
+    const urlIdParam = normalizeRequestedId(new URLSearchParams(window.location.search).get('id'));
+    initPeerReceiver(urlIdParam);
   </script>
 </body>
 </html>

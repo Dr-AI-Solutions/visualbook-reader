@@ -1,6 +1,6 @@
 /* VisualBook Reader - Service Worker (Offline App Shell + CDN Cache) */
 
-const CACHE_NAME = 'visualbook-reader-v3';
+const CACHE_NAME = 'visualbook-reader-v5';
 const APP_SHELL_ASSETS = [
   './',
   './index.html',
@@ -14,7 +14,8 @@ const APP_SHELL_ASSETS = [
 ];
 
 const CDN_ASSETS = [
-  'https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js'
+  'https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js',
+  'https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js'
 ];
 
 self.addEventListener('install', (event) => {
