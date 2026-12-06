@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#0f172a" />
+  <title>VisualBook Reader — Lector EPUB3 Sincronizado</title>
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
+  <link rel="apple-touch-icon" href="./icons/icon-192.png" />
+  <link rel="stylesheet" href="./styles.css" />
+  <!-- JSZip 3.10.1 via CDN para descompresión 100% client-side -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js" defer></script>
+  <script type="module" src="./sync-engine.js"></script>
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Barra Superior -->
+    <header class="toolbar">
+      <div class="toolbar-group">
+        <div class="brand">
+          <span class="brand-icon" aria-hidden="true">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/>
+              <path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/>
+            </svg>
+          </span>
+          <span>VisualBook Reader</span>
+        </div>
+        <span id="modeBadge" class="mode-badge">Sin libro</span>
+      </div>
+
+      <div class="toolbar-group">
+        <input id="epubFileInput" type="file" accept=".epub,application/epub+zip" hidden />
+        <button id="openEpubBtn" class="btn btn-primary" type="button" title="Abrir archivo .epub desde tu dispositivo">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+            <polyline points="17 8 12 3 7 8"/>
+            <line x1="12" y1="3" x2="12" y2="15"/>
+          </svg>
+          <span>Abrir EPUB</span>
+        </button>
+
+        <select id="chapterSelect" class="chapter-select" aria-label="Selector de capítulos" disabled>
+          <option value="">Capítulos…</option>
+        </select>
+
+        <button id="pinToggleBtn" class="btn btn-pin" type="button" aria-pressed="false" disabled title="Fijar o desfijar la imagen activa durante el scroll">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/>
+            <path id="pinLockPath" d="M7 11V7a5 5 0 0 1 9.9-1"/>
+          </svg>
+          <span id="pinToggleLabel" class="btn-label-hide-sm">Fijar imagen</span>
+        </button>
+
+        <button id="presentBtn" class="btn btn-present" type="button" title="Proyectar Atril Visual en segunda pantalla o ventana externa">
+          <span class="cast-dot" aria-hidden="true"></span>
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M2 16.1A5 5 0 0 1 5.9 20M2 12.05A9 9 0 0 1 9.95 20M2 8V6a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-6"/>
+            <line x1="2" y1="20" x2="2.01" y2="20"/>
+          </svg>
+          <span id="presentBtnLabel" class="btn-label-hide-sm">Proyectar segunda pantalla</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Lienzo Dividido (45% Lectura / 55% Atril Visual) -->
+    <main class="split-canvas">
+      <!-- Panel Izquierdo: Contenedor de Lectura -->
+      <section class="reader-pane" aria-label="Panel de lectura">
+        <div class="reader-subbar">
+          <div class="book-meta">
+            <span id="bookTitle" class="book-title">Ningún libro cargado</span>
+            <span id="bookChapter" class="book-chapter">Carga un EPUB3 enriquecido o prueba el modo demo</span>
+          </div>
+          <div class="font-controls" aria-label="Controles de tamaño de fuente">
+            <button id="fontDecreaseBtn" class="font-btn" type="button" title="Reducir tamaño de texto">A−</button>
+            <span id="fontSizeLabel" class="font-size-label">18px</span>
+            <button id="fontIncreaseBtn" class="font-btn" type="button" title="Aumentar tamaño de texto">A+</button>
+          </div>
+        </div>
+
+        <div id="standardEpubBanner" class="notice-banner" hidden>
+          <span>
+            <strong>EPUB estándar detectado:</strong> Este libro no incluye <code>visual-sync.json</code>. Mostrando lectura continua e imágenes del capítulo sin zoom automático.
+          </span>
+          <button id="bannerDemoBtn" class="notice-link" type="button">Probar Demo Visual-Sync</button>
+        </div>
+
+        <div id="readerScroll" class="reader-scroll">
+          <article id="readerContent" class="reader-content">
+            <div id="emptyState" class="empty-state">
+              <div class="empty-icon" aria-hidden="true">
+                <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/>
+                  <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/>
+                </svg>
+              </div>
+              <h2>Bienvenido a VisualBook Reader</h2>
+              <p>
+                Abre cualquier archivo <code>.epub</code> enriquecido con <code>visual-sync.json</code> y atributos
+                <code>data-fig</code> / <code>data-box</code>. Al leer, el Atril Visual hará zoom y encuadrará cada zona de la figura en tiempo real.
+              </p>
+              <div class="empty-actions">
+                <button id="emptyOpenBtn" class="empty-btn empty-btn-primary" type="button">
+                  Abrir archivo .epub
+                </button>
+                <button id="loadDemoBtn" class="empty-btn" type="button">
+                  Cargar Demo (Fisiología Renal)
+                </button>
+              </div>
+              <p class="empty-hint">
+                También puedes arrastrar y soltar un archivo <code>.epub</code> en cualquier parte de la ventana. Funciona 100% sin servidor.
+              </p>
+            </div>
+          </article>
+        </div>
+      </section>
+
+      <!-- Panel Derecho: Atril Visual -->
+      <section class="lectern-pane" aria-label="Atril Visual">
+        <div class="lectern-topbar">
+          <div class="lectern-status">
+            <span id="syncStatusPill" class="status-pill">En espera</span>
+            <span id="lecternFigName">Sin figura activa</span>
+          </div>
+          <div class="lectern-controls">
+            <button id="toggleBoxBtn" class="ctrl-btn is-active" type="button" aria-pressed="true" title="Mostrar u ocultar recuadro de enfoque">
+              Recuadro
+            </button>
+            <button id="zoomOutBtn" class="ctrl-btn" type="button" title="Alejar zoom">−</button>
+            <span id="zoomReadout" class="zoom-readout">1.0x</span>
+            <button id="zoomInBtn" class="ctrl-btn" type="button" title="Acercar zoom">+</button>
+            <button id="resetViewBtn" class="ctrl-btn" type="button" title="Restablecer encuadre">Ajustar</button>
+          </div>
+        </div>
+
+        <div id="lecternStage" class="lectern-stage">
+          <div id="lecternPlaceholder" class="lectern-placeholder">
+            <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3" y="3" width="18" height="18" rx="2" ry="2"/>
+              <circle cx="8.5" cy="8.5" r="1.5"/>
+              <polyline points="21 15 16 10 5 21"/>
+            </svg>
+            <div>El Atril Visual mostrará aquí las ilustraciones sincronizadas con tu lectura.</div>
+          </div>
+
+          <div id="lecternMediaFrame" class="lectern-media-frame" hidden>
+            <img id="lecternImage" class="lectern-image" alt="" draggable="false" />
+            <div id="bboxOverlay" class="bbox-overlay" hidden>
+              <span id="bboxLabel" class="bbox-label"></span>
+            </div>
+          </div>
+        </div>
+
+        <footer class="lectern-footer">
+          <div class="lectern-caption-row">
+            <span id="lecternCaption" class="lectern-caption">Selecciona o abre un libro para comenzar</span>
+            <span id="lecternKeyword" class="lectern-keyword-badge" hidden></span>
+          </div>
+          <div id="lecternReasoning" class="lectern-reasoning">
+            Desplázate por los párrafos con indicador visual o toca una palabra destacada para fijar el enfoque.
+          </div>
+        </footer>
+      </section>
+    </main>
+
+    <!-- Overlay para Drag & Drop -->
+    <div id="dropOverlay" class="drop-overlay" aria-hidden="true">
+      <div class="drop-card">
+        <h2>Suelta tu archivo .epub aquí</h2>
+        <p>Se descomprimirá localmente en tu navegador sin subir datos a ningún servidor.</p>
+      </div>
+    </div>
+
+    <!-- Notificación Toast -->
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  </div>
+</body>
+</html>

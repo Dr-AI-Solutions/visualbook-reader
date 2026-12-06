@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#050811" />
+  <title>VisualBook Presenter — Segunda Pantalla</title>
+  <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body class="presenter-body">
+  <div class="presenter-hud-top">
+    <div id="presenterStatusPill" class="presenter-pill">
+      <span class="presenter-dot"></span>
+      <span id="presenterStatusText">Esperando señal de VisualBook Reader…</span>
+    </div>
+    <button id="fullscreenBtn" class="ctrl-btn" type="button" title="Alternar pantalla completa">
+      Pantalla completa
+    </button>
+  </div>
+
+  <main id="presenterStage" class="presenter-stage">
+    <div id="presenterEmpty" class="presenter-empty">
+      <svg width="56" height="56" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M2 16.1A5 5 0 0 1 5.9 20M2 12.05A9 9 0 0 1 9.95 20M2 8V6a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-6"/>
+        <line x1="2" y1="20" x2="2.01" y2="20"/>
+      </svg>
+      <h1>Atril Visual — Segunda Pantalla</h1>
+      <p>
+        Abre <strong>VisualBook Reader</strong> en tu pantalla principal y carga un EPUB3 o el modo demostración.
+        Las ilustraciones y su zoom dinámico aparecerán aquí automáticamente.
+      </p>
+    </div>
+
+    <div id="presenterMediaFrame" class="lectern-media-frame" hidden>
+      <img id="presenterImage" class="lectern-image" alt="" draggable="false" />
+      <div id="presenterBbox" class="bbox-overlay" hidden>
+        <span id="presenterBboxLabel" class="bbox-label"></span>
+      </div>
+    </div>
+  </main>
+
+  <footer class="presenter-footer">
+    <div class="presenter-caption-wrap">
+      <div id="presenterBookMeta" class="presenter-book-meta">VisualBook Reader · Modo Presentación</div>
+      <div id="presenterCaption" class="presenter-caption">En espera de contenido sincronizado</div>
+      <div id="presenterReasoning" class="presenter-reasoning"></div>
+    </div>
+    <div>
+      <span id="presenterPinBadge" class="status-pill" hidden>Candado activo</span>
+    </div>
+  </footer>
+
+  <script type="module">
+    import {
+      SYNC_CHANNEL_NAME,
+      computeMediaFrameSize,
+      computeBoxTransform,
+      applyBoundingBoxOverlay
+    } from './sync-engine.js';
+
+    const dom = {
+      statusPill: document.getElementById('presenterStatusPill'),
+      statusText: document.getElementById('presenterStatusText'),
+      fullscreenBtn: document.getElementById('fullscreenBtn'),
+      stage: document.getElementById('presenterStage'),
+      empty: document.getElementById('presenterEmpty'),
+      mediaFrame: document.getElementById('presenterMediaFrame'),
+      image: document.getElementById('presenterImage'),
+      bbox: document.getElementById('presenterBbox'),
+      bboxLabel: document.getElementById('presenterBboxLabel'),
+      bookMeta: document.getElementById('presenterBookMeta'),
+      caption: document.getElementById('presenterCaption'),
+      reasoning: document.getElementById('presenterReasoning'),
+      pinBadge: document.getElementById('presenterPinBadge')
+    };
+
+    let currentState = null;
+    let frameSize = { width: 0, height: 0 };
+
+    function renderState(state) {
+      if (!state || state.type !== 'SYNC_STATE') return;
+      currentState = state;
+
+      dom.statusPill.classList.add('is-connected');
+      dom.statusText.textContent = state.isPinned ? 'Conectado · Fijado' : 'Conectado · En vivo';
+
+      dom.empty.hidden = true;
+      dom.mediaFrame.hidden = false;
+
+      if (dom.image.getAttribute('src') !== state.imageSrc) {
+        dom.image.src = state.imageSrc;
+        dom.image.alt = state.alt || state.caption || '';
+      }
+
+      const metaParts = [state.bookTitle, state.chapterTitle].filter(Boolean);
+      dom.bookMeta.textContent = metaParts.join(' · ') || 'VisualBook Reader';
+      dom.caption.textContent = state.caption || state.figureId || '';
+      dom.reasoning.textContent = state.reasoning || '';
+
+      dom.pinBadge.hidden = !state.isPinned;
+      dom.pinBadge.classList.toggle('is-pinned', Boolean(state.isPinned));
+
+      recomputeLayout();
+    }
+
+    function recomputeLayout() {
+      if (!currentState || dom.mediaFrame.hidden) return;
+      const stageRect = dom.stage.getBoundingClientRect();
+      const natW = dom.image.naturalWidth || 1000;
+      const natH = dom.image.naturalHeight || 720;
+
+      frameSize = computeMediaFrameSize(natW, natH, stageRect.width, stageRect.height, 56);
+      dom.mediaFrame.style.width = `${frameSize.width}px`;
+      dom.mediaFrame.style.height = `${frameSize.height}px`;
+
+      const transform = computeBoxTransform({
+        box: currentState.boundingBox,
+        frameW: frameSize.width,
+        frameH: frameSize.height,
+        stageW: stageRect.width,
+        stageH: stageRect.height,
+        manualZoomFactor: currentState.manualZoom || 1,
+        panOffsetX: currentState.panX || 0,
+        panOffsetY: currentState.panY || 0,
+        suggestedZoom: currentState.zoomLevel ?? null
+      });
+
+      dom.mediaFrame.style.transform = transform.css;
+
+      applyBoundingBoxOverlay(
+        dom.bbox,
+        dom.bboxLabel,
+        currentState.boundingBox,
+        currentState.keyword,
+        currentState.showBox !== false
+      );
+    }
+
+    dom.image.addEventListener('load', recomputeLayout);
+    window.addEventListener('resize', recomputeLayout);
+
+    dom.fullscreenBtn.addEventListener('click', () => {
+      if (!document.fullscreenElement) {
+        document.documentElement.requestFullscreen?.().catch(() => {});
+      } else {
+        document.exitFullscreen?.().catch(() => {});
+      }
+    });
+
+    // 1. BroadcastChannel fallback / multi-ventana local
+    if (typeof BroadcastChannel !== 'undefined') {
+      const channel = new BroadcastChannel(SYNC_CHANNEL_NAME);
+      channel.onmessage = (event) => renderState(event.data);
+      channel.postMessage({ type: 'PRESENTER_READY' });
+      window.addEventListener('beforeunload', () => {
+        channel.postMessage({ type: 'PRESENTER_CLOSED' });
+      });
+    }
+
+    // 2. Presentation API Receiver (Chromecast / Monitor externo)
+    function attachReceiverConnection(connection) {
+      dom.statusPill.classList.add('is-connected');
+      dom.statusText.textContent = 'Conectado (Presentation API)';
+      connection.addEventListener('message', (event) => {
+        try {
+          const payload = typeof event.data === 'string' ? JSON.parse(event.data) : event.data;
+          renderState(payload);
+        } catch (err) {
+          console.warn('Mensaje inválido desde Presentation API:', err);
+        }
+      });
+    }
+
+    if (navigator.presentation && navigator.presentation.receiver) {
+      navigator.presentation.receiver.connectionList.then((list) => {
+        list.connections.forEach(attachReceiverConnection);
+        list.addEventListener('connectionavailable', (event) => {
+          attachReceiverConnection(event.connection);
+        });
+      }).catch((err) => {
+        console.warn('Error inicializando Presentation receiver:', err);
+      });
+    }
+  </script>
+</body>
+</html>
